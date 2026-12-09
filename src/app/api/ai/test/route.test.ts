@@ -14,6 +14,20 @@ vi.mock('next/server', () => ({
   },
 }))
 
+// Secret columns are read through the service-role client since
+// migration 070; it serves the same stored row as the session client.
+vi.mock('@/lib/supabase/secret-reader', () => ({
+  secretReader: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: h.stored, error: null }),
+        }),
+      }),
+    }),
+  }),
+}))
+
 vi.mock('@/lib/auth/account', () => ({
   requireRole: async () => ({
     accountId: 'acc-1',

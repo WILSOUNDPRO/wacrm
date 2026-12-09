@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+
+// Secret columns are read through the service-role client since
+// migration 070; here it is the same fake as the client under test.
+const secretDb = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('@/lib/supabase/secret-reader', () => ({ secretReader: () => secretDb.current }));
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { BroadcastError } from './broadcast-core';
@@ -142,7 +147,7 @@ interface PlanWrites {
 }
 
 function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
-  return {
+  const db = {
     from(table: string) {
       let range: [number, number] | null = null;
       const b: Record<string, unknown> = {
@@ -194,6 +199,8 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
       return b;
     },
   } as unknown as SupabaseClient;
+  secretDb.current = db;
+  return db;
 }
 
 const BROADCAST = {

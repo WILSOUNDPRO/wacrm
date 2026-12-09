@@ -16,6 +16,7 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { secretReader } from '@/lib/supabase/secret-reader'
 
 const t = getT('Api')
 
@@ -123,7 +124,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const { data: config, error: configError } = await supabase
+    const { data: config, error: configError } = await secretReader()
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', accountId)

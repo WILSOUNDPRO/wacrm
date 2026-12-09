@@ -7,6 +7,7 @@ import {
 } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { secretReader } from '@/lib/supabase/secret-reader'
 
 const t = getT('Api')
 
@@ -50,7 +51,7 @@ export async function GET() {
     })
   }
 
-  const { data: config } = await supabase
+  const { data: config } = await secretReader()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

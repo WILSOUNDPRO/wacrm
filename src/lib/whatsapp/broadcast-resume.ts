@@ -24,6 +24,7 @@ import { chunk } from '@/lib/supabase/paged-query';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import { secretReader } from '@/lib/supabase/secret-reader';
 
 /** Which recipients a resume pass picks up. */
 export type ResumeScope = 'pending' | 'failed' | 'all';
@@ -225,7 +226,7 @@ export async function planBroadcastResume(
     );
   }
 
-  const { data: config, error: configError } = await db
+  const { data: config, error: configError } = await secretReader()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

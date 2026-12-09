@@ -5,6 +5,7 @@ import { decrypt } from '@/lib/whatsapp/encryption'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
 import { mediaProxyHeaders } from '@/lib/media/proxy-response-headers'
+import { secretReader } from '@/lib/supabase/secret-reader'
 
 const t = getT('Api')
 
@@ -39,7 +40,7 @@ export async function GET(
     }
 
     // Fetch and decrypt WhatsApp config
-    const { data: config, error: configError } = await supabase
+    const { data: config, error: configError } = await secretReader()
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', accountId)

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import type { AiConfig } from './types'
+import { secretReader } from '@/lib/supabase/secret-reader'
 
 interface AiConfigRow {
   provider: 'openai' | 'anthropic' | 'openai_compatible'
@@ -35,7 +36,7 @@ export async function loadAiConfig(
   opts: { requireActive?: boolean } = {},
 ): Promise<AiConfig | null> {
   const { requireActive = true } = opts
-  const { data, error } = await db
+  const { data, error } = await secretReader()
     .from('ai_configs')
     .select(CONFIG_COLUMNS)
     .eq('account_id', accountId)
@@ -99,7 +100,7 @@ export async function loadEmbeddingsKey(
   db: SupabaseClient,
   accountId: string,
 ): Promise<{ key: string | null; corrupt: boolean }> {
-  const { data, error } = await db
+  const { data, error } = await secretReader()
     .from('ai_configs')
     .select('embeddings_api_key')
     .eq('account_id', accountId)

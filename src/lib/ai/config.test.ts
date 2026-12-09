@@ -1,4 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
+
+// Secret columns are read through the service-role client since
+// migration 070; here it is the same fake as the client under test.
+const secretDb = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('@/lib/supabase/secret-reader', () => ({ secretReader: () => secretDb.current }));
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 // decrypt is identity in tests so we don't depend on real ciphertext.
@@ -15,6 +20,7 @@ function dbReturning(row: Record<string, unknown> | null): SupabaseClient {
     eq: () => chain,
     maybeSingle: () => Promise.resolve({ data: row, error: null }),
   }
+  secretDb.current = chain
   return chain as unknown as SupabaseClient
 }
 

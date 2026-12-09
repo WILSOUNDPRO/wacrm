@@ -40,6 +40,24 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 
+// Secret columns are read through the service-role client since
+// migration 070; it serves the account's WhatsApp config row.
+vi.mock('@/lib/supabase/secret-reader', () => ({
+  secretReader: () => ({
+    from(table: string) {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        single: async () => ({
+          data: table === 'whatsapp_config' ? { access_token: 'enc-token' } : null,
+          error: null,
+        }),
+      }
+      return chain
+    },
+  }),
+}))
+
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (value: string) => `plain-${value}`,
 }))
