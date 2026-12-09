@@ -7,6 +7,11 @@ const BY_APP_LOCALE: Record<string, string> = {
   en: "en-US",
   es: "es",
   ko: "ko-KR",
+  fr: "fr-FR",
+  // Haitian Creole has no number/currency data in the ICU builds Node and
+  // browsers ship, so it would fall back to English ("$2,500.00"). French
+  // (Haiti) is the formatting used locally.
+  ht: "fr-HT",
 };
 
 export const APP_FORMAT_LOCALE: string | undefined =
