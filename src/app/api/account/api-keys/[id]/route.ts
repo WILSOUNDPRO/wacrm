@@ -21,17 +21,18 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit';
 import { getT } from '@/lib/i18n/translate';
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT('Api');
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const ctx = await requireRole('admin');
 
-    const limit = checkRateLimit(
+    const limit = await checkRateLimit(
       `admin:apiKeyRevoke:${ctx.userId}`,
       RATE_LIMITS.adminAction
     );
@@ -66,6 +67,15 @@ export async function DELETE(
         { status: 404 }
       );
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: 'api_key.revoked',
+      targetType: 'api_key',
+      targetId: id,
+      request,
+    });
 
     return NextResponse.json({ success: true });
   } catch (err) {

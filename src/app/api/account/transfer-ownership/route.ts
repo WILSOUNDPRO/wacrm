@@ -28,6 +28,7 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
     // every few months at most; a script run in a loop would
     // produce a noisy audit trail. 30/min is well above any human
     // pace and bounds the noise.
-    const limit = checkRateLimit(
+    const limit = await checkRateLimit(
       `admin:transferOwnership:${ctx.userId}`,
       RATE_LIMITS.adminAction,
     );
@@ -89,6 +90,15 @@ export async function POST(request: Request) {
     });
 
     if (error) return rpcErrorToResponse(error);
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "account.ownership_transferred",
+      targetType: "user",
+      targetId: newOwnerUserId,
+      request,
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err) {

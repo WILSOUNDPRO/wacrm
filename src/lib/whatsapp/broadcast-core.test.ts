@@ -1,4 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
+
+// Secret columns are read through the service-role client since
+// migration 070; here it is the same fake as the client under test.
+const secretDb = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('@/lib/supabase/secret-reader', () => ({ secretReader: () => secretDb.current }));
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createBroadcast,
@@ -99,6 +104,7 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
       return Promise.resolve(rpcResult);
     },
   } as unknown as SupabaseClient;
+  secretDb.current = database;
   return { db: database, calls };
 }
 

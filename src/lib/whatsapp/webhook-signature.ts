@@ -65,6 +65,19 @@ export function verifyMetaWebhookSignature(
     return false
   }
 
+  return verifyMetaWebhookSignatureWith(rawBody, signatureHeader, secrets)
+}
+
+/**
+ * Same check against an explicit list of secrets — used by the
+ * per-app webhook route, which accepts only its own app's secret.
+ */
+export function verifyMetaWebhookSignatureWith(
+  rawBody: string,
+  signatureHeader: string | null,
+  secrets: string[],
+): boolean {
+  if (secrets.length === 0) return false
   if (!signatureHeader) return false
   if (!signatureHeader.startsWith('sha256=')) return false
 

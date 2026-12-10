@@ -584,3 +584,35 @@ describe('handleTemplateWebhookChange — unknown field', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('handleTemplateWebhookChange — Meta App scope (S1)', () => {
+  it("narrows updates to the accounts the receiving webhook route may reach", async () => {
+    const filters: [string, string, unknown][] = [];
+    const chain = {
+      eq(column: string, value: unknown) {
+        filters.push(['eq', column, value]);
+        return chain;
+      },
+      in(column: string, value: unknown) {
+        filters.push(['in', column, value]);
+        return chain;
+      },
+      select: () => Promise.resolve({ data: [{ id: 'row-1' }], error: null }),
+    };
+    const stub = {
+      from: () => ({ update: () => chain }),
+    } as unknown as SupabaseClient;
+
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: { event: 'APPROVED', message_template_id: 77 },
+        wabaId: 'WABA-1',
+      },
+      stub,
+      { accountIds: ['acc-1'] },
+    );
+
+    expect(filters).toContainEqual(['in', 'account_id', ['acc-1']]);
+  });
+});

@@ -24,6 +24,7 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
@@ -49,7 +50,7 @@ export async function PATCH(request: Request) {
     // abuse (script run in a loop) and a compromised admin session
     // spamming renames. Each admin endpoint keys its own bucket so
     // one route doesn't starve another.
-    const limit = checkRateLimit(
+    const limit = await checkRateLimit(
       `admin:rename:${ctx.userId}`,
       RATE_LIMITS.adminAction,
     );
@@ -98,6 +99,16 @@ export async function PATCH(request: Request) {
         { status: 500 },
       );
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "account.renamed",
+      targetType: "account",
+      targetId: ctx.accountId,
+      metadata: { name },
+      request,
+    });
 
     return NextResponse.json({ account: data });
   } catch (err) {

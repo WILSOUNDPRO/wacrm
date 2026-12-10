@@ -58,6 +58,12 @@ function makeSupabaseMock() {
 
 let supabaseMock = makeSupabaseMock()
 
+// Secret columns are read through the service-role client since
+// migration 070; here it is the same fake as the session client.
+vi.mock('@/lib/supabase/secret-reader', () => ({
+  secretReader: () => supabaseMock,
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => supabaseMock),
 }))

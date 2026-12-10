@@ -9,6 +9,7 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit';
 import { getT } from '@/lib/i18n/translate';
+import { secretReader } from '@/lib/supabase/secret-reader';
 
 /**
  * Helpers for the /api/whatsapp/templates/* routes. Each returns its value
@@ -34,7 +35,7 @@ export async function requireTemplateAdmin(): Promise<
 > {
   const ctx = await requireRole('admin');
 
-  const limit = checkRateLimit(
+  const limit = await checkRateLimit(
     `whatsapp-admin:${ctx.userId}`,
     RATE_LIMITS.whatsappAdmin
   );
@@ -79,7 +80,7 @@ export async function loadWabaCredentials(
   supabase: SupabaseClient,
   accountId: string
 ): Promise<{ ok: true; wabaId: string; accessToken: string } | Failure> {
-  const { data: config, error: configError } = await supabase
+  const { data: config, error: configError } = await secretReader()
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)

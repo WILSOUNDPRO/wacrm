@@ -7,14 +7,15 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const ctx = await getCurrentAccount();
 
-    const limit = checkRateLimit(
+    const limit = await checkRateLimit(
       `account:leave:${ctx.userId}`,
       RATE_LIMITS.adminAction,
     );
@@ -45,6 +46,15 @@ export async function POST() {
         { status: 500 },
       );
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "account.left",
+      targetType: "user",
+      targetId: ctx.userId,
+      request,
+    });
 
     return NextResponse.json({ ok: true, newPersonalAccountId: data });
   } catch (err) {

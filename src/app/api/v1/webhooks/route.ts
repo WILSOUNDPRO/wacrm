@@ -17,6 +17,7 @@ import {
   generateWebhookSecret,
   checkWebhookUrl,
 } from '@/lib/webhooks/endpoints';
+import { logAudit } from '@/lib/audit/log';
 
 export async function GET(request: Request) {
   try {
@@ -91,6 +92,17 @@ export async function POST(request: Request) {
       console.error('[api/v1/webhooks] create error:', error);
       return fail('internal', 'Failed to create webhook', 500);
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.createdBy,
+      actorType: 'api_key',
+      action: 'webhook_endpoint.created',
+      targetType: 'webhook_endpoint',
+      targetId: (created as { id?: string }).id ?? null,
+      metadata: { api_key_id: ctx.keyId, url, events },
+      request,
+    });
 
     // Secret shown exactly once.
     return ok(

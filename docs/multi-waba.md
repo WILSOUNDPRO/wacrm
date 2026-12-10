@@ -55,33 +55,51 @@ Constraints:
 
 ## Setup B — WABAs under different Meta Apps
 
-Sometimes the WABAs cannot share an app: two clients each own their own
-Meta App and portfolio, or an existing app cannot be granted access to
-another business's WABA. Each app signs webhooks with its own secret,
-so wacrm needs all of them.
+Sometimes the WABAs cannot share an app: a client owns its own Meta App
+and portfolio, or an existing app cannot be granted access to another
+business's WABA. Each app signs webhooks with its own secret.
 
-1. In **every** Meta App, set the same callback URL
-   (`https://<your host>/api/whatsapp/webhook`) and subscribe to
-   `messages`. Use a verify token that at least one wacrm account has
-   saved (see the note above).
-2. Set `META_APP_SECRET` to the comma-separated list of all those apps'
-   secrets:
+**Do not put a client's app secret in `META_APP_SECRET`.** The shared
+URL accepts a delivery signed by any listed secret, so whoever holds one
+of those apps could sign events for another account's number. Since
+migration 073 each client app gets its own URL instead, and a delivery
+there can only reach the numbers linked to that app.
+
+1. Set `PLATFORM_OPERATOR_TOKEN` on the server (32+ random characters).
+   It guards the operator endpoint below; it is not an account login.
+2. Register the client's app:
 
    ```
-   META_APP_SECRET=secret-of-app-one,secret-of-app-two
+   curl -X POST https://<your host>/api/platform/meta-apps \
+     -H "Authorization: Bearer $PLATFORM_OPERATOR_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"label":"Client A","app_id":"<META APP ID>","app_secret":"<APP SECRET>","verify_token":"<a string you choose>"}'
    ```
 
-   Whitespace around commas is ignored, empty slots are dropped. A
-   delivery is accepted when its `X-Hub-Signature-256` matches **any**
-   listed secret; each comparison is constant-time. An empty or
-   comma-only value still fails closed — every request is rejected.
-3. Each wacrm account connects its number exactly as in setup A, using a
-   token generated inside the Business portfolio that owns its app.
-   The save subscribes the WABA to *that* app (the one the token
-   belongs to).
+   The answer contains `id` and `webhook_url`
+   (`https://<your host>/api/whatsapp/webhook/<key>`). The secret and
+   verify token are stored encrypted and never returned.
+3. In that Meta App → WhatsApp → Configuration, set the callback URL
+   to `webhook_url`, the verify token to the one sent above, and
+   subscribe to `messages` (and the template fields if used).
+4. The client connects its number in Settings → WhatsApp connection as
+   in setup A, with a token from its own portfolio.
+5. Link the number to the app:
 
-Rotating a secret: add the new one to the list, redeploy, then rotate
-in Meta, then remove the old one. Deliveries keep verifying throughout.
+   ```
+   curl -X PUT https://<your host>/api/platform/meta-apps \
+     -H "Authorization: Bearer $PLATFORM_OPERATOR_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"phone_number_id":"<PHONE NUMBER ID>","meta_app_id":"<id from step 2>"}'
+   ```
+
+   From then on that number's events are accepted only on the app's own
+   URL, and the shared URL ignores them. `"meta_app_id": null` moves the
+   number back to the platform app.
+
+Both endpoints write to the audit log. Registering several platform-owned
+apps in `META_APP_SECRET` (comma-separated, the pre-073 setup) still
+works for numbers with no linked app, but only list apps you control.
 
 ## Setup C — what is not supported: a per-account Meta App ID
 
@@ -115,5 +133,9 @@ template header upload.
   `waba_subscribed_to_app` false means the save never managed to
   subscribe the WABA to its app — re-enter the token and save again.
 * A webhook delivery that is rejected with 401 means no configured
-  secret produced its signature — the WABA is subscribed to an app
-  whose secret is missing from `META_APP_SECRET`.
+  secret produced its signature — on the shared URL, the WABA is
+  subscribed to an app whose secret is missing from `META_APP_SECRET`;
+  on a per-app URL, the secret registered for that app is wrong.
+* A 404 on a per-app URL means the key in the URL is not registered.
+* "No config on this webhook route" in the logs means the number is
+  linked to a different app than the URL that received the event.

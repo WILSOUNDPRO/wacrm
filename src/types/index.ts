@@ -325,6 +325,19 @@ export interface WhatsAppConfig {
   mirror_inbound_media?: boolean;
 }
 
+/**
+ * The part of a `whatsapp_config` row the browser may read. The token
+ * columns are server-only (migration 070); `has_verify_token` tells the
+ * settings screen whether a verify token is saved.
+ */
+export type WhatsAppConfigPublic = Omit<WhatsAppConfig, 'access_token' | 'verify_token'> & {
+  has_verify_token?: boolean;
+};
+
+/** Columns granted to the `authenticated` role on whatsapp_config (070). */
+export const WHATSAPP_CONFIG_PUBLIC_COLUMNS =
+  'id, user_id, account_id, phone_number_id, waba_id, status, connected_at, created_at, updated_at, registered_at, subscribed_apps_at, last_registration_error, mirror_inbound_media, has_verify_token';
+
 // Raw Meta status enum. We persist this verbatim from Meta (sync + webhook)
 // rather than collapsing to a local TitleCase set — distinctions like
 // PAUSED vs DISABLED vs IN_APPEAL drive the edit/resubmit/delete flows.

@@ -25,6 +25,20 @@ vi.mock('@/lib/auth/account', async () => {
   }
 })
 
+// Secret columns are read through the service-role client since
+// migration 070; it serves the stored config row.
+vi.mock('@/lib/supabase/secret-reader', () => ({
+  secretReader: () => ({
+    from: () => {
+      const b: Record<string, unknown> = {}
+      b.select = () => b
+      b.eq = () => b
+      b.maybeSingle = async () => ({ data: storedConfig, error: null })
+      return b
+    },
+  }),
+}))
+
 vi.mock('@/lib/whatsapp/encryption', () => ({ decrypt: (v: string) => `plain:${v}` }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   getPhoneNumberHealth: (args: unknown) => getPhoneNumberHealth(args),
