@@ -50,19 +50,27 @@ function columnsOf(table: string): Set<string> {
   return cols;
 }
 
-/** Columns in the latest `GRANT SELECT (...) ON <table> TO authenticated`. */
-function grantedColumns(table: string): { migration: string; cols: string[] } {
-  const pattern = new RegExp(
-    `grant\\s+select\\s*\\(([^)]*)\\)\\s*on\\s+(?:public\\.)?${table}\\s+to\\s+authenticated`,
+/**
+ * Columns granted by every `GRANT SELECT (...) ON <table> TO authenticated`
+ * from the latest table-wide revoke onwards (070, then additions).
+ */
+function grantedColumns(table: string): { cols: string[] } {
+  const revoke = new RegExp(
+    `revoke\\s+select\\s+on\\s+(?:public\\.)?${table}\\s+from\\s+anon,\\s*authenticated`,
     "i",
   );
-  const latest = migrations.filter(({ sql }) => pattern.test(stripComments(sql))).at(-1);
-  if (!latest) throw new Error(`no column grant for ${table}`);
-  const list = pattern.exec(stripComments(latest.sql))![1];
-  return {
-    migration: latest.name,
-    cols: list.split(",").map((c) => c.trim()).filter(Boolean),
-  };
+  const revokedIn = migrations.filter(({ sql }) => revoke.test(stripComments(sql))).at(-1);
+  if (!revokedIn) throw new Error(`no table-wide revoke for ${table}`);
+  const grant = new RegExp(
+    `grant\\s+select\\s*\\(([^)]*)\\)\\s*on\\s+(?:public\\.)?${table}\\s+to\\s+authenticated`,
+    "gi",
+  );
+  const cols = migrations
+    .filter(({ name }) => name >= revokedIn.name)
+    .flatMap(({ sql }) => [...stripComments(sql).matchAll(grant)])
+    .flatMap((m) => m[1].split(",").map((c) => c.trim()).filter(Boolean));
+  if (cols.length === 0) throw new Error(`no column grant for ${table}`);
+  return { cols };
 }
 
 describe("secret columns stay server-only", () => {

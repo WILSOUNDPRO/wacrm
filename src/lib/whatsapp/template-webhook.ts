@@ -101,19 +101,36 @@ const PG_UNIQUE_VIOLATION = '23505'
  * via isTemplateWebhookField, but treat unknown values as no-ops
  * defensively in case Meta adds new template fields later.
  */
+/** Narrow a message_templates query to `accountIds` when given. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function withAccounts<T extends { in: (column: string, values: string[]) => any }>(
+  query: T,
+  accountIds: string[] | undefined,
+): T {
+  return accountIds ? (query.in('account_id', accountIds) as T) : query
+}
+
 export async function handleTemplateWebhookChange(
   change: TemplateWebhookChange,
   // SupabaseClient typed loosely — the webhook route lazy-initialises
   // the admin client and exposes it as `any`. Type as the generic
   // SupabaseClient here so this module is testable in isolation.
   supabase: SupabaseClient,
+  /**
+   * Accounts this event may touch: those owning a number on the webhook
+   * route that received it, under the event's WABA. Without it (tests,
+   * legacy callers) updates are matched by Meta template id alone.
+   */
+  scope?: { accountIds: string[] },
 ): Promise<void> {
+  const accountIds = scope?.accountIds
   switch (change.field) {
     case 'message_template_status_update':
       await handleStatusUpdate(
         change.value as TemplateStatusUpdateValue,
         supabase,
         change.wabaId,
+        accountIds,
       )
       return
     case 'message_template_quality_update':
@@ -121,6 +138,7 @@ export async function handleTemplateWebhookChange(
         change.value as TemplateQualityUpdateValue,
         supabase,
         change.wabaId,
+        accountIds,
       )
       return
     case 'message_template_components_update':
@@ -135,6 +153,7 @@ async function handleStatusUpdate(
   value: TemplateStatusUpdateValue,
   supabase: SupabaseClient,
   wabaId: string | undefined,
+  accountIds?: string[],
 ): Promise<void> {
   const metaTemplateId =
     value.message_template_id !== undefined
@@ -167,10 +186,10 @@ async function handleStatusUpdate(
     update.submission_error = null
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await withAccounts(supabase
     .from('message_templates')
     .update(update)
-    .eq('meta_template_id', metaTemplateId)
+    .eq('meta_template_id', metaTemplateId), accountIds)
     .select('id')
 
   if (error) {
@@ -188,12 +207,13 @@ async function handleStatusUpdate(
       name: value.message_template_name,
       language: value.message_template_language,
       wabaId,
+      accountIds,
       fields: update,
       retryUpdate: () =>
-        supabase
+        withAccounts(supabase
           .from('message_templates')
           .update(update)
-          .eq('meta_template_id', metaTemplateId)
+          .eq('meta_template_id', metaTemplateId), accountIds)
           .select('id'),
       supabase,
     })
@@ -210,6 +230,7 @@ async function handleQualityUpdate(
   value: TemplateQualityUpdateValue,
   supabase: SupabaseClient,
   wabaId: string | undefined,
+  accountIds?: string[],
 ): Promise<void> {
   const metaTemplateId =
     value.message_template_id !== undefined
@@ -231,10 +252,10 @@ async function handleQualityUpdate(
 
   const update = { quality_score: score }
   const runUpdate = () =>
-    supabase
+    withAccounts(supabase
       .from('message_templates')
       .update(update)
-      .eq('meta_template_id', metaTemplateId)
+      .eq('meta_template_id', metaTemplateId), accountIds)
       .select('id')
 
   const { data, error } = await runUpdate()
@@ -257,6 +278,7 @@ async function handleQualityUpdate(
       name: value.message_template_name,
       language: value.message_template_language,
       wabaId,
+      accountIds,
       fields: update,
       retryUpdate: runUpdate,
       supabase,
@@ -271,6 +293,8 @@ interface StubParams {
   name: string | undefined
   language: string | undefined
   wabaId: string | undefined
+  /** Accounts the event may touch (see handleTemplateWebhookChange). */
+  accountIds?: string[]
   /** Event-derived columns (status / rejection_reason / quality_score). */
   fields: Record<string, unknown>
   /** Re-runs the original UPDATE if the INSERT loses a race. */
@@ -295,7 +319,7 @@ interface StubParams {
  * components arrive on the next manual sync.
  */
 async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
-  const { kind, metaTemplateId, name, wabaId, supabase } = p
+  const { kind, metaTemplateId, name, wabaId, accountIds, supabase } = p
   const where = `meta_template_id ${metaTemplateId} (${name ?? 'unnamed'}), WABA ${wabaId ?? 'unknown'}`
 
   if (!wabaId) {
@@ -311,10 +335,13 @@ async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
     return
   }
 
-  const { data: configs, error: configError } = await supabase
+  const configQuery = supabase
     .from('whatsapp_config')
     .select('account_id, user_id')
     .eq('waba_id', wabaId)
+  const { data: configs, error: configError } = await (accountIds
+    ? configQuery.in('account_id', accountIds)
+    : configQuery)
 
   if (configError) {
     console.error(

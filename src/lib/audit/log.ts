@@ -30,6 +30,8 @@ export type AuditAction =
   | 'webhook_endpoint.created'
   | 'webhook_endpoint.updated'
   | 'webhook_endpoint.deleted'
+  | 'meta_app.registered'
+  | 'meta_app.number_linked'
 
 export interface AuditEntry {
   accountId: string | null

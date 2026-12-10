@@ -39,6 +39,12 @@ const h = vi.hoisted(() => ({
     /** Patches applied to an existing `contacts` row. */
     contactUpdates: [] as Record<string, unknown>[],
     whatsappConfigLookups: [] as { columns: string; value: unknown }[],
+    /** Filters the route added after the phone-number lookup. */
+    scopeFilters: [] as [string, unknown][],
+    /** whatsapp_config.meta_app_id of the matched number (073). */
+    configMetaAppId: null as string | null,
+    /** meta_apps row the per-app route resolves, if any. */
+    metaApp: null as { id: string; app_secret: string; verify_token: string | null } | null,
     configRegisteredAt: '2026-01-01T00:00:00.000Z' as string | null,
     configUpdates: [] as { patch: Record<string, unknown>; filters: [string, string, unknown][] }[],
     /** broadcast_recipients row the status webhook targets. */
@@ -47,6 +53,27 @@ const h = vi.hoisted(() => ({
     recipientUpdates: [] as Record<string, unknown>[],
   },
 }))
+
+/**
+ * A whatsapp_config lookup result that also accepts the route's Meta App
+ * scope filter (.is('meta_app_id', null) / .eq('meta_app_id', id)) and
+ * drops the rows outside it.
+ */
+function withScopeFilter(result: { data: Record<string, unknown>[]; error: null }) {
+  let rows = result.data
+  const narrow = (column: string, value: unknown) => {
+    h.state.scopeFilters.push([column, value])
+    if (column === 'meta_app_id') rows = rows.filter((r) => (r.meta_app_id ?? null) === value)
+    return chain
+  }
+  const chain = {
+    is: narrow,
+    eq: narrow,
+    then: <R>(resolve: (r: { data: Record<string, unknown>[]; error: null }) => R) =>
+      Promise.resolve({ data: rows, error: null }).then(resolve),
+  }
+  return chain
+}
 
 vi.mock('next/server', () => ({
   after: (cb: () => Promise<void> | void) => {
@@ -66,7 +93,9 @@ vi.mock('@supabase/supabase-js', () => ({
             select: (columns: string) => ({
               eq: (_column: string, value: unknown) => {
                 h.state.whatsappConfigLookups.push({ columns, value })
-                return Promise.resolve({
+                // The route narrows the lookup to its Meta App scope with
+                // .is('meta_app_id', null) / .eq('meta_app_id', id).
+                return withScopeFilter({
                   data: [
                     {
                       id: 'cfg-1',
@@ -75,6 +104,7 @@ vi.mock('@supabase/supabase-js', () => ({
                       access_token: 'enc',
                       registered_at: h.state.configRegisteredAt,
                       mirror_inbound_media: h.state.mirrorInboundMedia,
+                      meta_app_id: h.state.configMetaAppId,
                     },
                   ],
                   error: null,
@@ -223,6 +253,14 @@ vi.mock('@supabase/supabase-js', () => ({
               }
             },
           }
+        case 'meta_apps':
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: h.state.metaApp, error: null }),
+              }),
+            }),
+          }
         default:
           throw new Error(`unexpected table: ${table}`)
       }
@@ -269,6 +307,10 @@ vi.mock('@/lib/contacts/dedupe', () => ({
 
 vi.mock('@/lib/whatsapp/webhook-signature', () => ({
   verifyMetaWebhookSignature: () => true,
+  // Per-app route: the header must be "sha256=<that app's secret>".
+  verifyMetaWebhookSignatureWith: (_body: string, sig: string | null, secrets: string[]) =>
+    sig === `sha256=${secrets[0]}`,
+  verifyTokenMatches: (a: string, b: string) => a === b,
 }))
 vi.mock('@/lib/whatsapp/template-webhook', () => ({
   isTemplateWebhookField: (field: string) =>
@@ -293,6 +335,7 @@ vi.mock('@/lib/whatsapp/message-status-sync', () => ({
 }))
 
 import { POST } from './route'
+import { GET as appGET, POST as appPOST } from './[appKey]/route'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { findExistingContact } from '@/lib/contacts/dedupe'
 import { handleTemplateWebhookChange } from '@/lib/whatsapp/template-webhook'
@@ -394,6 +437,9 @@ beforeEach(() => {
   h.state.contactInserts = []
   h.state.contactUpdates = []
   h.state.whatsappConfigLookups = []
+  h.state.scopeFilters = []
+  h.state.configMetaAppId = null
+  h.state.metaApp = null
   h.state.configRegisteredAt = '2026-01-01T00:00:00.000Z'
   h.state.configUpdates = []
   h.state.broadcastRecipient = null
@@ -1317,5 +1363,96 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     h.state.messageUpsertResult = []
     await runWebhook()
     expect(h.state.firstInboundClaims).toBe(0)
+  })
+})
+
+describe('webhook routes: each Meta App reaches only its own numbers (S1)', () => {
+  const APP_KEY = 'k'.repeat(40)
+  // decrypt() is mocked to return 'plain-token' for every ciphertext.
+  const APP_SIGNATURE = 'sha256=plain-token'
+
+  function appRequest(body: string, signature: string) {
+    return new Request(`http://localhost/api/whatsapp/webhook/${APP_KEY}`, {
+      method: 'POST',
+      headers: { 'x-hub-signature-256': signature },
+      body,
+    })
+  }
+
+  async function runApp(signature = APP_SIGNATURE, key = APP_KEY) {
+    const req = appRequest(await inboundRequest().text(), signature)
+    const res = await appPOST(req, { params: Promise.resolve({ appKey: key }) })
+    for (const cb of h.state.afterCallbacks) await cb()
+    return res
+  }
+
+  it('platform route ignores a number linked to a dedicated app', async () => {
+    h.state.configMetaAppId = 'app-1'
+    await runWebhook()
+    expect(h.state.scopeFilters).toContainEqual(['meta_app_id', null])
+    expect(h.state.upsertCalls).toHaveLength(0)
+  })
+
+  it('platform route ignores statuses for a number linked to a dedicated app', async () => {
+    h.state.configMetaAppId = 'app-1'
+    await runStatusWebhook({
+      id: 'wamid.OUT1',
+      status: 'delivered',
+      timestamp: '1700000100',
+      recipient_id: '15551230000',
+    })
+    expect(h.applyMessageStatus).not.toHaveBeenCalled()
+    expect(h.state.recipientUpdates).toHaveLength(0)
+  })
+
+  it('answers 404 for an unknown app key', async () => {
+    const res = (await runApp()) as unknown as { init?: { status?: number } }
+    expect(res.init?.status).toBe(404)
+    expect(h.state.upsertCalls).toHaveLength(0)
+  })
+
+  it("refuses a delivery not signed with that app's own secret", async () => {
+    h.state.metaApp = { id: 'app-1', app_secret: 'enc', verify_token: null }
+    h.state.configMetaAppId = 'app-1'
+    const res = (await runApp('sha256=another-apps-secret')) as unknown as {
+      init?: { status?: number }
+    }
+    expect(res.init?.status).toBe(401)
+    expect(h.state.upsertCalls).toHaveLength(0)
+  })
+
+  it("delivers to the app's own number", async () => {
+    h.state.metaApp = { id: 'app-1', app_secret: 'enc', verify_token: null }
+    h.state.configMetaAppId = 'app-1'
+    await runApp()
+    expect(h.state.scopeFilters).toContainEqual(['meta_app_id', 'app-1'])
+    expect(h.state.upsertCalls).toHaveLength(1)
+  })
+
+  it('cannot reach a number of the platform app or of another app', async () => {
+    h.state.metaApp = { id: 'app-1', app_secret: 'enc', verify_token: null }
+    for (const other of [null, 'app-2']) {
+      h.state.configMetaAppId = other
+      h.state.afterCallbacks = []
+      await runApp()
+    }
+    expect(h.state.upsertCalls).toHaveLength(0)
+  })
+
+  it("answers the subscribe handshake with the app's own verify token only", async () => {
+    h.state.metaApp = { id: 'app-1', app_secret: 'enc', verify_token: 'enc' }
+    const handshake = (token: string) =>
+      appGET(
+        new Request(
+          `http://localhost/api/whatsapp/webhook/${APP_KEY}?hub.mode=subscribe&hub.challenge=42&hub.verify_token=${token}`,
+        ),
+        { params: Promise.resolve({ appKey: APP_KEY }) },
+      )
+    const ok = await handshake('plain-token')
+    expect(ok instanceof Response && ok.status).toBe(200)
+    const bad = (await handshake('someone-elses-token')) as unknown as {
+      init?: { status?: number }
+    }
+    expect(bad.init?.status).toBe(403)
   })
 })
