@@ -38,7 +38,7 @@ export async function GET() {
   if (!session.ok) return session.response
   const { supabase, user } = session
 
-  const limit = checkRateLimit(`whatsapp-admin:${user.id}`, RATE_LIMITS.whatsappAdmin)
+  const limit = await checkRateLimit(`whatsapp-admin:${user.id}`, RATE_LIMITS.whatsappAdmin)
   if (!limit.success) return rateLimitResponse(limit)
 
   // whatsapp_config is per account (017), so teammates see the same state.

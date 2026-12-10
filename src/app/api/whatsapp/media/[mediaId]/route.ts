@@ -27,7 +27,7 @@ export async function GET(
     if (!session.ok) return session.response
     const { supabase, user } = session
 
-    const limit = checkRateLimit(`whatsapp-media:${user.id}`, RATE_LIMITS.whatsappMedia)
+    const limit = await checkRateLimit(`whatsapp-media:${user.id}`, RATE_LIMITS.whatsappMedia)
     if (!limit.success) return rateLimitResponse(limit)
 
     // whatsapp_config is per account, not per user.

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetRateLimitForTests,
-  checkRateLimit,
+  checkRateLimitInMemory as checkRateLimit,
   getClientIp,
   rateLimitResponse,
 } from "./rate-limit";

@@ -8,10 +8,9 @@
  *
  * Trade-off: a single Node process holds the Map, so horizontal scale
  * (multiple regions, multiple Hostinger nodes, Vercel serverless fan-
- * out) silently defeats the limit. If you scale beyond one instance,
- * swap the `check` implementation for Redis / Upstash / Cloudflare
- * Durable Objects keeping the same return shape. The call sites won't
- * change.
+ * out) silently defeats the limit. Beyond one instance, set
+ * RATE_LIMIT_BACKEND=postgres to share counters through the database
+ * (migration 072); see `checkRateLimit` below.
  *
  * Memory: entries are ~50 bytes each. With LIGHT_SWEEP below, expired
  * keys get cleared opportunistically on every ~1 000th call, so a
@@ -22,6 +21,7 @@
 
 import { NextResponse } from 'next/server';
 import { getT } from '@/lib/i18n/translate';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 
 const t = getT('LibErrors');
 
@@ -60,7 +60,57 @@ function sweepExpired(now: number) {
   }
 }
 
-export function checkRateLimit(
+/**
+ * Count one request on `key` and say whether it is within budget.
+ *
+ * Backend: in-memory per process by default. With
+ * `RATE_LIMIT_BACKEND=postgres` the counters live in Postgres
+ * (migration 072) and are shared by every instance; if that call fails
+ * the in-memory counter answers instead, so a database hiccup never
+ * blocks traffic.
+ */
+export async function checkRateLimit(
+  key: string,
+  options: RateLimitOptions,
+): Promise<RateLimitResult> {
+  if (process.env.RATE_LIMIT_BACKEND === 'postgres') {
+    try {
+      return await checkRateLimitInPostgres(key, options);
+    } catch (err) {
+      console.warn(
+        '[rate-limit] shared backend unavailable, using in-memory counter:',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return checkRateLimitInMemory(key, options);
+}
+
+async function checkRateLimitInPostgres(
+  key: string,
+  { limit, windowMs }: RateLimitOptions,
+): Promise<RateLimitResult> {
+  const { data, error } = await supabaseAdmin().rpc('rate_limit_hit', {
+    p_key: key,
+    p_limit: limit,
+    p_window_ms: windowMs,
+  });
+  if (error) throw new Error(error.message);
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { allowed: boolean; remaining: number; reset_at: string }
+    | null
+    | undefined;
+  if (!row) throw new Error('rate_limit_hit returned no row');
+  return {
+    success: row.allowed,
+    remaining: row.remaining,
+    reset: new Date(row.reset_at).getTime(),
+    limit,
+  };
+}
+
+/** The per-process counter. Exported for tests and as the fallback. */
+export function checkRateLimitInMemory(
   key: string,
   { limit, windowMs }: RateLimitOptions,
 ): RateLimitResult {
