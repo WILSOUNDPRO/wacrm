@@ -22,11 +22,12 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -68,6 +69,15 @@ export async function DELETE(
         { status: 404 },
       );
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "invitation.revoked",
+      targetType: "invitation",
+      targetId: id,
+      request,
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -14,6 +14,9 @@ const tablesWithoutDomainData = new Set([
   "account_invitations",
   "member_presence",
   "pending_message_statuses",
+  // The audit trail is not customer data and survives the account
+  // (ON DELETE SET NULL), so it must not block the cleanup.
+  "audit_logs",
 ]);
 
 function accountScopedTables(): Set<string> {

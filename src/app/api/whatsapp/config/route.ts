@@ -31,6 +31,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { getT } from '@/lib/i18n/translate'
 import { getSessionUser, resolveProfileAccountId } from '@/lib/auth/session-user'
 import { secretReader } from '@/lib/supabase/secret-reader'
+import { logAudit } from '@/lib/audit/log'
 
 const t = getT('Api')
 
@@ -478,6 +479,23 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     }
 
+    // Recorded once the row below is written (both branches return early
+    // on a failed write).
+    const auditSave = () =>
+      logAudit({
+        accountId,
+        actorUserId: userId,
+        action: 'whatsapp.config_saved',
+        targetType: 'whatsapp_config',
+        targetId: phone_number_id,
+        metadata: {
+          waba_id: waba_id || null,
+          token_changed: true,
+          registered: registrationError == null && registeredAt != null,
+        },
+        request,
+      })
+
     if (existing) {
       const { error: updateError } = await supabaseAdmin()
         .from('whatsapp_config')
@@ -517,6 +535,7 @@ export async function POST(request: Request) {
       // Save succeeded but the number isn't actually live. Return
       // 200 with a structured error so the UI can show the specific
       // remediation step instead of a generic toast.
+      await auditSave()
       return NextResponse.json({
         success: false,
         saved: true,
@@ -527,6 +546,8 @@ export async function POST(request: Request) {
         phone_info: phoneInfo,
       })
     }
+
+    await auditSave()
 
     return NextResponse.json({
       success: true,
@@ -555,9 +576,9 @@ export async function POST(request: Request) {
  * Used by the "Reset Configuration" button to recover from a corrupted
  * encrypted token (mismatched ENCRYPTION_KEY across environments).
  */
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
-    const { supabase, accountId } = await requireRole('admin')
+    const { supabase, accountId, userId } = await requireRole('admin')
 
     const { error: deleteError } = await supabase
       .from('whatsapp_config')
@@ -571,6 +592,15 @@ export async function DELETE() {
         { status: 500 }
       )
     }
+
+    await logAudit({
+      accountId,
+      actorUserId: userId,
+      action: 'whatsapp.config_deleted',
+      targetType: 'whatsapp_config',
+      targetId: accountId,
+      request,
+    })
 
     return NextResponse.json({ success: true })
   } catch (error) {

@@ -13,6 +13,7 @@ import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-comp
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
 import { getT } from '@/lib/i18n/translate'
 import { secretReader } from '@/lib/supabase/secret-reader'
+import { logAudit } from '@/lib/audit/log'
 
 const t = getT('Api')
 
@@ -270,6 +271,17 @@ export async function POST(request: Request) {
       }
     }
 
+    await logAudit({
+      accountId,
+      actorUserId: userId,
+      action: 'ai.config_saved',
+      targetType: 'ai_config',
+      targetId: accountId,
+      // Never the key itself: only whether a new one was stored.
+      metadata: { provider, model, key_changed: Boolean(encryptedKey) },
+      request,
+    })
+
     return NextResponse.json({ success: true })
   } catch (err) {
     return toErrorResponse(err)
@@ -282,9 +294,9 @@ export async function POST(request: Request) {
  * Removes the account's AI config (turns everything off and forgets the
  * key). Also used to recover from a corrupted encrypted key.
  */
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
-    const { supabase, accountId } = await requireRole('admin')
+    const { supabase, accountId, userId } = await requireRole('admin')
     const { error } = await supabase
       .from('ai_configs')
       .delete()
@@ -296,6 +308,14 @@ export async function DELETE() {
         { status: 500 },
       )
     }
+    await logAudit({
+      accountId,
+      actorUserId: userId,
+      action: 'ai.config_deleted',
+      targetType: 'ai_config',
+      targetId: accountId,
+      request,
+    })
     return NextResponse.json({ success: true })
   } catch (err) {
     return toErrorResponse(err)

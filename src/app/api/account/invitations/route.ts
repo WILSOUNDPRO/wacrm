@@ -33,6 +33,7 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
@@ -239,6 +240,16 @@ export async function POST(request: Request) {
         { status: 500 },
       );
     }
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "invitation.created",
+      targetType: "invitation",
+      targetId: data.id,
+      metadata: { role: data.role, expires_at: data.expires_at },
+      request,
+    });
 
     return NextResponse.json(
       {

@@ -43,7 +43,7 @@ describe('POST /api/account/leave', () => {
     'lets a %s leave and returns their personal account',
     async (role) => {
       h.role = role
-      const res = await POST()
+      const res = await POST(new Request("http://localhost/api/account/leave", { method: "POST" }))
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ ok: true, newPersonalAccountId: 'acc-personal' })
       expect(h.rpcCalls).toEqual(['leave_account'])
@@ -52,27 +52,27 @@ describe('POST /api/account/leave', () => {
 
   it('refuses the owner without calling the RPC', async () => {
     h.role = 'owner'
-    const res = await POST()
+    const res = await POST(new Request("http://localhost/api/account/leave", { method: "POST" }))
     expect(res.status).toBe(400)
     expect(h.rpcCalls).toHaveLength(0)
   })
 
   it('maps the RPC owner guard to a 400', async () => {
     h.rpcResult = { data: null, error: { code: '22023', message: 'owner' } }
-    const res = await POST()
+    const res = await POST(new Request("http://localhost/api/account/leave", { method: "POST" }))
     expect(res.status).toBe(400)
   })
 
   it('maps an RPC authorisation failure to a 403', async () => {
     h.rpcResult = { data: null, error: { code: '42501', message: 'Unauthorized' } }
-    const res = await POST()
+    const res = await POST(new Request("http://localhost/api/account/leave", { method: "POST" }))
     expect(res.status).toBe(403)
   })
 
   it('returns a 500 for an unexpected RPC failure', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     h.rpcResult = { data: null, error: { code: 'XX000', message: 'boom' } }
-    const res = await POST()
+    const res = await POST(new Request("http://localhost/api/account/leave", { method: "POST" }))
     expect(res.status).toBe(500)
   })
 })

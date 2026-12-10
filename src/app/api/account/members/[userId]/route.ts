@@ -25,6 +25,7 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
@@ -91,6 +92,16 @@ export async function PATCH(
 
     if (error) return rpcErrorToResponse(error);
 
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "member.role_changed",
+      targetType: "user",
+      targetId: userId,
+      metadata: { role },
+      request,
+    });
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     return toErrorResponse(err);
@@ -98,7 +109,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ userId: string }> },
 ) {
   try {
@@ -117,6 +128,15 @@ export async function DELETE(
     });
 
     if (error) return rpcErrorToResponse(error);
+
+    await logAudit({
+      accountId: ctx.accountId,
+      actorUserId: ctx.userId,
+      action: "member.removed",
+      targetType: "user",
+      targetId: userId,
+      request,
+    });
 
     return NextResponse.json({ ok: true, newPersonalAccountId: data });
   } catch (err) {

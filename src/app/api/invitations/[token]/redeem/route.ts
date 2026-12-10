@@ -29,6 +29,7 @@ import {
 } from "@/lib/rate-limit";
 import { createClient } from "@/lib/supabase/server";
 import { getT } from "@/lib/i18n/translate";
+import { logAudit } from '@/lib/audit/log';
 
 const t = getT("Api");
 
@@ -82,6 +83,15 @@ export async function POST(
   });
 
   if (error) return rpcErrorToResponse(error);
+
+  await logAudit({
+    accountId: typeof accountId === "string" ? accountId : null,
+    actorUserId: user.id,
+    action: "invitation.redeemed",
+    targetType: "user",
+    targetId: user.id,
+    request,
+  });
 
   return NextResponse.json({ ok: true, accountId });
 }
