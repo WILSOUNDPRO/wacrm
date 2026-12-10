@@ -24,6 +24,17 @@ import crypto from 'crypto'
  *   Existing rows can be upgraded in place by call sites that hold a
  *   Supabase client — see the `isLegacyFormat` / `encrypt` pattern in
  *   `src/app/api/whatsapp/send/route.ts`.
+ *
+ * Key rotation:
+ *   `ENCRYPTION_KEY` is the current key; every `encrypt()` uses it.
+ *   `ENCRYPTION_KEY_PREVIOUS` (optional, comma-separated) lists keys
+ *   that GCM values may still be encrypted with. `decrypt()` tries the
+ *   current key first, then each previous one; the GCM auth tag makes a
+ *   wrong key fail rather than return garbage, so trying is safe. CBC
+ *   (unauthenticated) values are only ever read with the current key.
+ *   `/api/platform/reencrypt` rewrites stored values under the current
+ *   key; once it reports nothing left, drop the previous keys.
+ *   Procedure: docs/encryption-key-rotation.md.
  */
 
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY!
@@ -47,35 +58,71 @@ export function encrypt(text: string): string {
   return `${iv.toString('hex')}:${encrypted}:${authTag.toString('hex')}`
 }
 
+/** Previous keys (hex), read per call so a redeploy is not baked in. */
+function previousKeys(): string[] {
+  return (process.env.ENCRYPTION_KEY_PREVIOUS ?? '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter((k) => k.length > 0 && k !== ENCRYPTION_KEY)
+}
+
 export function decrypt(encryptedText: string): string {
+  return decryptWithKeyInfo(encryptedText).plaintext
+}
+
+/**
+ * Decrypt and say whether the value should be rewritten under the
+ * current key: true for legacy CBC values and for GCM values that only
+ * a previous key opens.
+ */
+export function decryptWithKeyInfo(encryptedText: string): {
+  plaintext: string
+  stale: boolean
+} {
   const parts = encryptedText.split(':')
-
   if (parts.length === 3) {
-    // GCM — current format.
-    const [ivHex, ctHex, tagHex] = parts
-    const iv = Buffer.from(ivHex, 'hex')
-    if (iv.length !== GCM_IV_LENGTH) {
-      throw new Error(
-        `Encrypted token has unexpected GCM IV length ${iv.length}`,
-      )
+    try {
+      return { plaintext: decryptGcm(parts, ENCRYPTION_KEY), stale: false }
+    } catch (err) {
+      for (const key of previousKeys()) {
+        try {
+          return { plaintext: decryptGcm(parts, key), stale: true }
+        } catch {
+          // Not this key either; try the next.
+        }
+      }
+      throw err
     }
-    const authTag = Buffer.from(tagHex, 'hex')
-    if (authTag.length !== AUTH_TAG_LENGTH) {
-      throw new Error(
-        `Encrypted token has unexpected GCM auth-tag length ${authTag.length}`,
-      )
-    }
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      Buffer.from(ENCRYPTION_KEY, 'hex'),
-      iv,
-    )
-    decipher.setAuthTag(authTag)
-    let decrypted = decipher.update(ctHex, 'hex', 'utf8')
-    decrypted += decipher.final('utf8')
-    return decrypted
   }
+  return { plaintext: decryptLegacyOrThrow(parts), stale: true }
+}
 
+function decryptGcm(parts: string[], keyHex: string): string {
+  const [ivHex, ctHex, tagHex] = parts
+  const iv = Buffer.from(ivHex, 'hex')
+  if (iv.length !== GCM_IV_LENGTH) {
+    throw new Error(
+      `Encrypted token has unexpected GCM IV length ${iv.length}`,
+    )
+  }
+  const authTag = Buffer.from(tagHex, 'hex')
+  if (authTag.length !== AUTH_TAG_LENGTH) {
+    throw new Error(
+      `Encrypted token has unexpected GCM auth-tag length ${authTag.length}`,
+    )
+  }
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    Buffer.from(keyHex, 'hex'),
+    iv,
+  )
+  decipher.setAuthTag(authTag)
+  let decrypted = decipher.update(ctHex, 'hex', 'utf8')
+  decrypted += decipher.final('utf8')
+  return decrypted
+}
+
+function decryptLegacyOrThrow(parts: string[]): string {
   if (parts.length === 2) {
     // CBC — legacy. Read-only; `encrypt()` never produces this shape.
     const [ivHex, ctHex] = parts

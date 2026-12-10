@@ -32,6 +32,7 @@ export type AuditAction =
   | 'webhook_endpoint.deleted'
   | 'meta_app.registered'
   | 'meta_app.number_linked'
+  | 'secrets.reencrypted'
 
 export interface AuditEntry {
   accountId: string | null
